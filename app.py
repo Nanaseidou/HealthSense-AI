@@ -9,7 +9,8 @@ import numpy as np
 import os
 
 # Initialize Flask app
-app = Flask(__name__)
+app = Flask(__name__, template_folder="templates")
+app.config['TEMPLATES_AUTO_RELOAD'] = True
 
 # Load all trained models and scalers
 models = {}
@@ -33,8 +34,12 @@ try:
 
 except FileNotFoundError as e:
     print(f"✗ ERROR: Could not find model files: {e}")
-    print("Please run the training scripts first.")
-    exit()
+    print("Please ensure all model files are present in the deployment.")
+    # Don't exit in production - let the app start without models
+    print("⚠️  App will start without models - predictions will fail")
+except Exception as e:
+    print(f"✗ ERROR: Failed to load models: {e}")
+    print("⚠️  App will start without models - predictions will fail")
 
 # Feature configurations for each disease
 DISEASE_CONFIGS = {
@@ -59,15 +64,28 @@ DISEASE_CONFIGS = {
 }
 
 @app.route("/")
+@app.route("/index")
+@app.route("/home")
 def home():
     """Render the home page with disease selection"""
-    return render_template("index.html", diseases=DISEASE_CONFIGS)
+    try:
+        return render_template("index.html", diseases=DISEASE_CONFIGS)
+    except Exception as e:
+        return ("HealthSense AI is running, but the template could not be rendered: "
+                f"{str(e)}"), 500
+
+@app.route("/health")
+def health():
+    return jsonify({"status": "ok", "app": "HealthSense AI"})
 
 @app.route("/predict/<disease_type>", methods=["POST"])
 def predict(disease_type):
     """Handle prediction requests for specific disease"""
     if disease_type not in models:
         return jsonify({"error": f"Unknown disease type: {disease_type}"}), 400
+
+    if not models[disease_type]:
+        return jsonify({"error": "Model not loaded. Please check deployment configuration."}), 503
 
     try:
         # Get the JSON data from the request
@@ -164,7 +182,17 @@ def about():
         "last_updated": "2026-04-22"
     })
 
+@app.errorhandler(404)
+def page_not_found(error):
+    """Fallback route for missing pages."""
+    return render_template("index.html", diseases=DISEASE_CONFIGS), 200
+
+@app.errorhandler(500)
+def internal_error(error):
+    return jsonify({"error": "Internal server error", "details": str(error)}), 500
+
 if __name__ == "__main__":
+
     print("=" * 70)
     print("🏥 MULTI-DISEASE PREDICTION WEB APPLICATION")
     print("=" * 70)
